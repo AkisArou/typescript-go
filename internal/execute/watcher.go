@@ -185,17 +185,18 @@ func (w *Watcher) computeDesiredWatches(seenFilePaths []string) map[string]bool 
 	resolvedDirs := w.wm.ResolveDesiredDirs(desiredDirs)
 
 	opts := w.comparePathsOptions()
+	resolvedSet := watchmanager.NewDirectorySet(resolvedDirs, opts)
 	for _, filePath := range seenFilePaths {
 		dir := tspath.GetDirectoryPath(filePath)
-		if !watchmanager.IsDirCoveredByWatch(resolvedDirs, dir, opts) {
+		if !resolvedSet.IsCovered(dir) {
 			if watchmanager.CanWatchDirectory(dir) {
-				resolvedDirs[dir] = false
+				resolvedSet.Add(dir, false)
 			}
 		}
 	}
 
 	// Re-resolve in case newly added dirs don't exist
-	return w.wm.ResolveDesiredDirs(resolvedDirs)
+	return w.wm.ResolveDesiredDirs(resolvedSet.Directories())
 }
 
 func (w *Watcher) reconcileWatches(seenFilePaths []string) error {

@@ -306,17 +306,63 @@ func (wm *WatchManager) createDirWatches(updates []dirWatchUpdate) error {
 	return nil
 }
 
-func IsDirCoveredByWatch(dirs map[string]bool, dir string, opts tspath.ComparePathsOptions) bool {
-	for wdir, recursive := range dirs {
-		if recursive {
-			if tspath.ContainsPath(wdir, dir, opts) {
-				return true
-			}
-		} else if tspath.ComparePaths(dir, wdir, opts) == 0 {
+type directorySetEntry struct {
+	dir       string
+	recursive bool
+}
+
+type DirectorySet struct {
+	dirs      map[string]bool
+	canonical map[tspath.Path]directorySetEntry
+	opts      tspath.ComparePathsOptions
+}
+
+func NewDirectorySet(dirs map[string]bool, opts tspath.ComparePathsOptions) *DirectorySet {
+	set := &DirectorySet{
+		dirs:      make(map[string]bool, len(dirs)),
+		canonical: make(map[tspath.Path]directorySetEntry, len(dirs)),
+		opts:      opts,
+	}
+	for dir, recursive := range dirs {
+		set.Add(dir, recursive)
+	}
+	return set
+}
+
+func (s *DirectorySet) key(dir string) tspath.Path {
+	return tspath.ToPath(dir, s.opts.CurrentDirectory, s.opts.UseCaseSensitiveFileNames)
+}
+
+func (s *DirectorySet) Add(dir string, recursive bool) {
+	key := s.key(dir)
+	if existing, ok := s.canonical[key]; ok {
+		if recursive && !existing.recursive {
+			existing.recursive = true
+			s.canonical[key] = existing
+			s.dirs[existing.dir] = true
+		}
+		return
+	}
+	s.canonical[key] = directorySetEntry{dir: dir, recursive: recursive}
+	s.dirs[dir] = recursive
+}
+
+func (s *DirectorySet) IsCovered(dir string) bool {
+	key := s.key(dir)
+	if _, ok := s.canonical[key]; ok {
+		return true
+	}
+	for parent := tspath.Path(tspath.GetDirectoryPath(string(key))); parent != "" && parent != key; parent = tspath.Path(tspath.GetDirectoryPath(string(parent))) {
+		if existing, ok := s.canonical[parent]; ok && existing.recursive {
 			return true
 		}
+		key = parent
 	}
 	return false
+}
+
+func (s *DirectorySet) Directories() map[string]bool {
+	return s.dirs
 }
 
 func (wm *WatchManager) IsPathUnderWatch(path string, opts tspath.ComparePathsOptions) bool {

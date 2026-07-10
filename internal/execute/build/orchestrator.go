@@ -417,7 +417,7 @@ func (o *Orchestrator) packageJsonLookupChanged(packageJson string, changedPaths
 }
 
 func (o *Orchestrator) computeDesiredWatches() map[string]bool {
-	desiredDirs := make(map[string]bool)
+	desiredDirs := watchmanager.NewDirectorySet(nil, o.comparePathsOptions)
 
 	for i := range o.order {
 		config := o.order[i]
@@ -427,9 +427,7 @@ func (o *Orchestrator) computeDesiredWatches() map[string]bool {
 		// Watch config file directory
 		configDir := tspath.GetDirectoryPath(task.config)
 		realConfigDir := o.host.FS().Realpath(configDir)
-		if _, has := desiredDirs[realConfigDir]; !has {
-			desiredDirs[realConfigDir] = false
-		}
+		desiredDirs.Add(realConfigDir, false)
 
 		if task.resolved == nil {
 			continue
@@ -439,28 +437,22 @@ func (o *Orchestrator) computeDesiredWatches() map[string]bool {
 		for _, cfgPath := range task.resolved.ExtendedSourceFiles() {
 			realPath := o.host.FS().Realpath(cfgPath)
 			dir := tspath.GetDirectoryPath(realPath)
-			if _, has := desiredDirs[dir]; !has {
-				desiredDirs[dir] = false
-			}
+			desiredDirs.Add(dir, false)
 		}
 
 		// Wildcard directories from tsconfig
 		for dir, recursive := range task.resolved.WildcardDirectories() {
 			realDir := o.host.FS().Realpath(dir)
-			if existing, has := desiredDirs[realDir]; has {
-				desiredDirs[realDir] = existing || recursive
-			} else {
-				desiredDirs[realDir] = recursive
-			}
+			desiredDirs.Add(realDir, recursive)
 		}
 
 		// Input file directories not already covered
 		for _, fileName := range task.resolved.FileNames() {
 			absPath := tspath.GetNormalizedAbsolutePath(fileName, o.opts.Sys.GetCurrentDirectory())
 			dir := tspath.GetDirectoryPath(absPath)
-			if !watchmanager.IsDirCoveredByWatch(desiredDirs, dir, o.comparePathsOptions) {
+			if !desiredDirs.IsCovered(dir) {
 				if watchmanager.CanWatchDirectory(dir) {
-					desiredDirs[dir] = false
+					desiredDirs.Add(dir, false)
 				}
 			}
 		}
@@ -479,9 +471,9 @@ func (o *Orchestrator) computeDesiredWatches() map[string]bool {
 					continue
 				}
 				dir := tspath.GetDirectoryPath(absPath)
-				if !watchmanager.IsDirCoveredByWatch(desiredDirs, dir, o.comparePathsOptions) {
+				if !desiredDirs.IsCovered(dir) {
 					if watchmanager.CanWatchDirectory(dir) {
-						desiredDirs[dir] = false
+						desiredDirs.Add(dir, false)
 					}
 				}
 			}
@@ -497,16 +489,16 @@ func (o *Orchestrator) computeDesiredWatches() map[string]bool {
 		}
 	}
 
-	return o.wm.ResolveDesiredDirs(desiredDirs)
+	return o.wm.ResolveDesiredDirs(desiredDirs.Directories())
 }
 
-func (o *Orchestrator) addWatchDir(desiredDirs map[string]bool, dir string) {
-	if !watchmanager.IsDirCoveredByWatch(desiredDirs, dir, o.comparePathsOptions) && watchmanager.CanWatchDirectory(dir) {
-		desiredDirs[dir] = false
+func (o *Orchestrator) addWatchDir(desiredDirs *watchmanager.DirectorySet, dir string) {
+	if !desiredDirs.IsCovered(dir) && watchmanager.CanWatchDirectory(dir) {
+		desiredDirs.Add(dir, false)
 	}
 }
 
-func (o *Orchestrator) addPackageJsonWatchDirs(desiredDirs map[string]bool, packageJson string) {
+func (o *Orchestrator) addPackageJsonWatchDirs(desiredDirs *watchmanager.DirectorySet, packageJson string) {
 	dir := tspath.GetDirectoryPath(packageJson)
 	dirs := []string{dir}
 	foundNodeModules := false
